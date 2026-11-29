@@ -20,6 +20,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from harness.agent.deploy_tools import REGISTRY as DEPLOY_REGISTRY
+from harness.agent.guards import check_deploy_approval, check_task_paths
 from harness.agent.models import RunConfig, Step, StepRecord
 from harness.agent.planners import Planner, step_key
 from harness.agent.report import write_report
@@ -27,9 +28,7 @@ from harness.agent.sql_store import SqlRunStore
 from harness.agent.store import RunStore
 from harness.agent.tools import REGISTRY, Reducer, Tool, ToolCtx
 from harness.obs import configure, log_event
-from harness.policies.actions import Action, RunContext, guard
-from harness.policies.code_policy import HIDDEN_NAME
-from harness.security.approvals import ApprovalStore, payload_hash
+from harness.security.approvals import ApprovalStore
 from harness.security.audit import AuditLog
 from harness.tracing import tracer
 from mcp_servers.data_tools.service import GuardError
@@ -76,30 +75,19 @@ class AgentRunner:
 
     # --- single step --------------------------------------------------------------------------
     def _guard(self, cfg: RunConfig, step: Step, ctx: ToolCtx) -> str | None:
-        task = cfg.task
-        for path in (task.data_path, task.test_features_path):
-            # the denylist applies to any path; allowed roots are enforced by the data tools. An
-            # absolute path (e.g. /app/data/x.parquet in a container) is fine: it must still resolve
-            # under an allowed root.
-            if path and HIDDEN_NAME.search(path):
-                return "blocked:path_policy"
-        if step.tool in RISKY_TOOLS:
+        block = check_task_paths(cfg.task)
+        if block is None and step.tool in RISKY_TOOLS:
             payload = {"model_id": step.args.get("model_id")}
-            validator = None
-            if self.approvals is not None:
-                validator = self.approvals.as_validator(cfg.run_id, payload)
-            act = Action(
-                type="deploy", approval_token=self.token, payload_hash=payload_hash(payload)
-            )
-            decision = guard(act, RunContext(approval_validator=validator))
-            if not decision.allowed:
-                return f"blocked:{decision.rule}"
-            ctx.extra.update(approvals=self.approvals, token=self.token, payload=payload)
-            if cfg.mode != "dev" and self.audit is not None:  # never silent
-                self.audit.append(
-                    f"agent:{cfg.run_id}", "preseeded_approval_used", {"mode": cfg.mode, **payload}
-                )
-        return None
+            block = check_deploy_approval(self.approvals, self.token, cfg.run_id, payload)
+            if block is None:
+                ctx.extra.update(approvals=self.approvals, token=self.token, payload=payload)
+                if cfg.mode != "dev" and self.audit is not None:  # never silent
+                    self.audit.append(
+                        f"agent:{cfg.run_id}",
+                        "preseeded_approval_used",
+                        {"mode": cfg.mode, **payload},
+                    )
+        return None if block is None else block.error
 
     def _execute_inner(
         self,
