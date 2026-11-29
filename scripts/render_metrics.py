@@ -63,7 +63,7 @@ def agent_rows(lines: list[str], name: str, label: str) -> None:
 
 def record_gate(junit: Path, coverage_json: Path) -> dict[str, Any]:
     """Test totals from a pytest JUnit XML and the total from `coverage json`, saved as a result."""
-    root = ET.parse(junit).getroot()
+    root = ET.parse(junit).getroot()  # nosec B314 # input is this repo's own pytest JUnit report
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
     tot = {
         k: sum(int(s.get(k, 0)) for s in suites) for k in ("tests", "failures", "errors", "skipped")
