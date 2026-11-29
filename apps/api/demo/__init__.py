@@ -85,6 +85,7 @@ def install(
         chosen = ZygoteExecutor()  # warm fork server: heavy imports once, not once per run
     service = DemoService(s, chosen or subprocess_executor)
     app.state.demo_service = service
+    app.state.login_limited_by_middleware = True  # GuardMiddleware, added below
     app.state.demo_ready = getattr(chosen, "ready", lambda: True)  # cold subprocess runs: always
     app.state.demo_removed_routes = strip_routes(app)
     app.state.demo_run_page = run_shell()

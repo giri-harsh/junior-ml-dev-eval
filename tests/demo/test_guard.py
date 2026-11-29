@@ -183,3 +183,16 @@ def test_oversized_bodies_and_unexpected_fields_are_refused(client: TestClient) 
     assert client.post("/demo/api/runs", json={"sample": "../../etc/passwd"}).status_code == 422
     assert client.post("/demo/api/runs", json={"sample": "diabetes", "budget": {"max_wall_s": 9999}}
                        ).status_code == 422  # fmt: skip
+
+
+def test_demo_login_throttle_is_per_forwarded_address(client: TestClient) -> None:
+    def login(password: str, address: str) -> int:
+        return client.post(
+            "/v1/auth/login",
+            json={"user": "admin", "password": password},
+            headers={"x-forwarded-for": address},
+        ).status_code
+
+    assert [login("x", "198.51.100.7") for _ in range(14)][-1] == 429
+    # behind the proxy every request has the same peer address; that must not lock everyone out
+    assert login(ADMIN_PW, "203.0.113.1") == 200

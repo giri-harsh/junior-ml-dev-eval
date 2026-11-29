@@ -11,8 +11,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from harness.security import auth
 from harness.security.approvals import ApprovalError, ApprovalStore
 from harness.security.audit import AuditLog
+from harness.security.ratelimit import RateLimiter
 
 router = APIRouter(prefix="/v1", tags=["admin"])
+# 10 failed logins a minute per client address, the demo's figure.
+# shortcut: in-process and keyed on the peer address; behind a proxy that does not forward it, all
+# clients share one allowance. Use a shared store and a trusted forwarded address when that matters.
+login_limiter = RateLimiter(10, 60.0)
 
 
 class LoginBody(BaseModel):
@@ -44,12 +49,25 @@ def require_admin(request: Request) -> str:
 
 
 @router.post("/auth/login")
-def login(body: LoginBody, response: Response) -> dict[str, str]:
+def login(body: LoginBody, request: Request, response: Response) -> dict[str, str]:
+    # the demo's middleware already limits login, per address as forwarded by its proxy
+    limited = not getattr(request.app.state, "login_limited_by_middleware", False)
+    address = request.client.host if request.client else "unknown"
+    # taken before the password is checked, so parallel guesses cannot slip past
+    if limited and not login_limiter.allow(address):
+        raise HTTPException(
+            429,
+            "too many failed login attempts",
+            headers={"Retry-After": str(int(login_limiter.retry_after(address)) + 1)},
+        )
     try:
         ok = auth.verify_login(body.user, body.password)
     except auth.AuthDisabled:
+        login_limiter.refund(address)
         raise HTTPException(503, "admin login is not configured") from None
-    if not ok:
+    if ok:
+        login_limiter.refund(address)  # only failures use up the allowance
+    else:
         audit_log().append(body.user[:64], "login_failed", {})
         raise HTTPException(401, "invalid credentials")
     response.set_cookie(

@@ -1,8 +1,9 @@
 """Small in-process token-bucket rate limiter (one bucket per key), injectable clock.
 
 Used on the runs API: a single admin can still hammer POST /v1/runs by accident (or a stolen
-cookie can), and each run costs real compute. In-process only: one limiter per API process
-(documented limit; a shared store would be needed behind several replicas).
+cookie can), and each run costs real compute. Also used on failed admin logins. In-process only:
+one limiter per API process (documented limit; a shared store would be needed behind several
+replicas).
 """
 
 from __future__ import annotations
@@ -33,6 +34,13 @@ class RateLimiter:
                 return False
             self._state[key] = (tokens - 1.0, now)
             return True
+
+    def refund(self, key: str) -> None:
+        """Give back one token taken by `allow`, for limits that should only count failures."""
+        with self._lock:
+            if key in self._state:
+                tokens, last = self._state[key]
+                self._state[key] = (min(float(self.capacity), tokens + 1.0), last)
 
     def retry_after(self, key: str) -> float:
         tokens, _ = self._state.get(key, (float(self.capacity), 0.0))
