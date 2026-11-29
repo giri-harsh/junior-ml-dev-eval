@@ -13,8 +13,9 @@ from datetime import date
 from typing import Annotated, Any
 
 import pandas as pd
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 
+from apps.api.routes.admin import require_admin
 from apps.api.store import DATASET_ID, LocalObjectStore, ObjectStore
 from datastory.models import DatasetProfile
 from datastory.pii import scan_pii
@@ -29,7 +30,8 @@ MAX_BYTES = 50 * 1024 * 1024
 ALLOWED = {".csv": "csv", ".parquet": "parquet"}
 PARSE_ROW_CAP = 200_000
 
-router = APIRouter(prefix="/v1/datasets", tags=["datasets"])
+# on the router, so a route added later cannot forget the admin check
+router = APIRouter(prefix="/v1/datasets", tags=["datasets"], dependencies=[Depends(require_admin)])
 _store: ObjectStore | None = None
 
 
