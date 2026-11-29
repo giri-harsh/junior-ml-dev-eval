@@ -130,7 +130,7 @@ def test_dead_letter_api_requires_admin_and_lists_jobs(
     for _ in range(q.max_attempts):
         job = q.claim("w")
         assert job is not None
-        q.fail(job.id, "boom")
+        q.fail(job, "boom")
     listed = api.get("/v1/jobs/dead").json()
     assert [j["id"] for j in listed] == [jid]
     assert api.post(f"/v1/jobs/{jid}/requeue").status_code == 200

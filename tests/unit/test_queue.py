@@ -22,7 +22,7 @@ def test_fifo_claim_and_complete(tmp_path: Path) -> None:
     a, b = q.enqueue("r1", {"n": 1}), q.enqueue("r2", {"n": 2})
     j = q.claim("w")
     assert j and j.id == a and j.payload == {"n": 1} and j.attempts == 1
-    q.complete(a)
+    assert q.complete(j)
     j2 = q.claim("w")
     assert j2 and j2.id == b
     assert q.claim("w") is None  # b is leased, nothing else queued

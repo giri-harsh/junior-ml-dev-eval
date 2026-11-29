@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import Any
 
-from harness.queue import Job, SQLiteJobQueue, Worker
+import pytest
+
+from harness.queue import DuplicateJob, Job, SQLiteJobQueue, Worker
 from tests.unit.test_queue import Clock
+
+REPO = Path(__file__).resolve().parents[2]
 
 
 def wait_for(condition: Callable[[], bool], timeout_s: float = 5.0) -> bool:
@@ -80,3 +86,127 @@ def test_two_workers_never_claim_one_run_at_once(tmp_path: Path) -> None:
             " worker, error, created + 1 FROM jobs"
         )
     assert len(claim_together(q, 2)) == 1
+
+
+def test_a_second_live_job_for_a_run_is_refused(tmp_path: Path) -> None:
+    clock = Clock()
+    q = SQLiteJobQueue(tmp_path / "q.db", max_attempts=1, clock=clock)
+    first = q.enqueue("r1", {})
+    with pytest.raises(DuplicateJob):  # queued
+        q.enqueue("r1", {})
+    job = q.claim("w", lease_s=10)
+    assert job and job.id == first
+    with pytest.raises(DuplicateJob):  # running
+        q.enqueue("r1", {})
+    q.enqueue("r2", {})  # other runs are unaffected
+    assert q.fail(job, "boom")  # dead: no longer live
+    second = q.enqueue("r1", {})
+    with pytest.raises(DuplicateJob):  # reviving the dead one would make two
+        q.requeue_dead(first)
+    assert q.status(first)["status"] == "dead" and q.status(second)["status"] == "queued"
+
+
+def test_concurrent_enqueues_for_one_run_create_one_job(tmp_path: Path) -> None:
+    q = SQLiteJobQueue(tmp_path / "q.db")
+    barrier = threading.Barrier(8)
+    made: list[str] = []
+
+    def submit() -> None:
+        barrier.wait(10)
+        with suppress(DuplicateJob):
+            made.append(SQLiteJobQueue(q.path).enqueue("r1", {}))
+
+    threads = [threading.Thread(target=submit) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert len(made) == 1 and len(claim_together(q, 4)) == 1
+
+
+@pytest.mark.parametrize("same_worker_id", [False, True])
+def test_only_the_lease_owner_can_heartbeat_complete_or_fail(
+    tmp_path: Path, same_worker_id: bool
+) -> None:
+    clock = Clock()
+    q = SQLiteJobQueue(tmp_path / "q.db", clock=clock)
+    jid = q.enqueue("r1", {})
+    stale = q.claim("a", lease_s=60)
+    clock.t += 61  # the lease expires and the job is taken over
+    owner = q.claim("a" if same_worker_id else "b", lease_s=60)
+    assert stale and owner and owner.id == stale.id == jid
+    before = lease_until(q, jid)
+    clock.t += 1
+    assert q.heartbeat(stale, 60) is False and lease_until(q, jid) == before
+    assert q.complete(stale) is False
+    assert q.fail(stale, "late failure") is False
+    assert q.status(jid) == {"status": "running", "attempts": 2, "error": None}
+    assert q.heartbeat(owner, 60) is True and lease_until(q, jid) == clock.t + 60
+    assert q.complete(owner) is True
+    assert q.complete(owner) is False and q.fail(owner, "x") is False  # already finished
+    assert q.status(jid)["status"] == "done"
+
+
+def test_a_job_whose_worker_process_dies_is_reclaimed_exactly_once(tmp_path: Path) -> None:
+    db = tmp_path / "q.db"
+    jid = SQLiteJobQueue(db).enqueue("r1", {})
+    crash = (
+        "import os, sys\n"
+        "from harness.queue import SQLiteJobQueue, Worker\n"
+        "Worker(SQLiteJobQueue(sys.argv[1]), lambda p: os._exit(7), lease_s=60).run_once()\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", crash, str(db)], cwd=REPO, timeout=60)
+    assert proc.returncode == 7
+    q = SQLiteJobQueue(db)
+    assert q.status(jid)["status"] == "running" and claim_together(q, 4) == []  # lease still held
+    later = SQLiteJobQueue(db, clock=lambda: time.time() + 3600)  # after the lease has expired
+    (again,) = claim_together(later, 4)
+    assert again.id == jid and again.attempts == 2
+    assert later.complete(again) and claim_together(later, 4) == []
+
+
+def test_a_worker_that_gives_up_on_a_job_stops_renewing_its_lease(tmp_path: Path) -> None:
+    clock = Clock()
+    q = SQLiteJobQueue(tmp_path / "q.db", clock=clock)
+    jid = q.enqueue("r1", {})
+    started, release = threading.Event(), threading.Event()
+
+    def stuck(payload: dict[str, Any]) -> dict[str, Any]:
+        started.set()
+        release.wait(30)
+        return {}
+
+    worker = Worker(q, stuck, worker_id="a", lease_s=0.3)
+    t = threading.Thread(target=lambda: worker.run_forever(poll_s=0.05, grace_s=0.1))
+    t.start()
+    try:
+        assert started.wait(5)
+        worker.request_stop()
+        t.join(5)
+        assert not t.is_alive()
+        time.sleep(0.5)  # let any beat already in flight land
+        held = lease_until(q, jid)
+        clock.t += 1000
+        time.sleep(0.5)  # several heartbeat intervals
+        assert lease_until(q, jid) == held
+        again = q.claim("b", lease_s=60)
+        assert again and again.id == jid
+    finally:
+        release.set()
+
+
+def test_a_failing_heartbeat_does_not_stop_the_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    q = SQLiteJobQueue(tmp_path / "q.db")
+    jid = q.enqueue("r1", {})
+    beats: list[int] = []
+
+    def locked(job: Job, lease_s: float) -> bool:
+        beats.append(1)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(q, "heartbeat", locked)
+    handler = lambda p: {} if wait_for(lambda: len(beats) >= 2) else None  # noqa: E731
+    assert Worker(q, handler, lease_s=0.15).run_once() is True
+    assert len(beats) >= 2 and q.status(jid)["status"] == "done"

@@ -15,6 +15,8 @@ import asyncio
 import os
 from typing import Any
 
+from harness.queue import Job
+
 
 class QueueUnavailable(RuntimeError):
     pass
@@ -62,10 +64,13 @@ class ArqJobQueue:
     def claim(self, worker_id: str, lease_s: float = 300.0) -> None:
         raise NotImplementedError("arq workers pull jobs themselves")
 
-    def complete(self, job_id: str) -> None:
+    def heartbeat(self, job: Job, lease_s: float = 300.0) -> bool:
+        raise NotImplementedError("arq tracks running jobs itself")
+
+    def complete(self, job: Job) -> bool:
         raise NotImplementedError("arq records completion itself")
 
-    def fail(self, job_id: str, error: str, retry: bool = True) -> None:
+    def fail(self, job: Job, error: str, retry: bool = True) -> bool:
         raise NotImplementedError("arq records failures itself")
 
 
