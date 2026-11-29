@@ -13,7 +13,9 @@ concurrency:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The serial test step alone has measured 17 to 35 minutes on a Windows machine. It stays
+    # serial: several tests assert wall-clock budgets and failed when run in parallel.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
