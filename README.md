@@ -85,6 +85,13 @@ Re-run an agent from the CLI (re-running the same command resumes after a crash)
 uv run python -m harness.agent.cli run --config run.json --db data/runs.db
 ```
 
+**API keys.** The live LLM gateway and the live `llm` test read only `GEMINI_API_KEY`, `GROQ_API_KEY`
+and `E2B_API_KEY` from the `.env` file at the repository root, whatever the working directory. To use
+another file, set `JMD_ENV_FILE` to its path in your shell. It replaces the repository `.env`: if
+that file does not exist, nothing is loaded. A variable that already has a non-empty value in your
+environment is not overwritten. The API does not load `.env` itself, and the deploy scripts have
+their own handling.
+
 ## Layout
 
 | Path | What |
