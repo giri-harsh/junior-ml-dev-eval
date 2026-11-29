@@ -1,0 +1,63 @@
+name: pr-agent
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  review:
+    # issue_comment runs with secrets for any commenter, so the guard step re-checks everything.
+    if: github.event_name == 'pull_request' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # PR-Agent reads files through the API; nothing is checked out
+      pull-requests: write # review comments and labels on the pull request
+      issues: write # pull request comments and reactions use the issues API
+    steps:
+      - name: Guard
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          COMMENTER_TYPE: ${{ github.event.comment.user.type }}
+          COMMENTER_ASSOCIATION: ${{ github.event.comment.author_association }}
+          # Presence only: the key itself is not given to this step.
+          KEY_PRESENT: ${{ secrets.GEMINI_API_KEY != '' && 'yes' || '' }}
+        run: |
+          set -euo pipefail
+          skip() {
+            echo "::notice title=PR-Agent skipped::$1"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          if [ "$EVENT_NAME" = "issue_comment" ]; then
+            [ "$COMMENTER_TYPE" != "Bot" ] || skip "comment is from a bot"
+            case "$COMMENTER_ASSOCIATION" in
+              OWNER | MEMBER | COLLABORATOR) ;;
+              *) skip "commenter is not an owner, member or collaborator" ;;
+            esac
+          fi
+          head_repo=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.repo.full_name')
+          [ "$head_repo" = "$GITHUB_REPOSITORY" ] || skip "pull request head is not in this repository"
+          [ -n "$KEY_PRESENT" ] || skip "repository secret GEMINI_API_KEY is not set"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: PR-Agent
+        if: steps.guard.outputs.run == 'true'
+        # Release v0.50.0 (image tag 0.50.0-github_action), pinned by digest. The repository's
+        # action.yaml builds from the moving image tag "github_action", so it is not used.
+        uses: docker://pragent/pr-agent@sha256:548e894a88071180832b2f4233f734d0acd0db1a879e2fcbaa70bac8b8372ebe
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GOOGLE_AI_STUDIO.GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          config.model: gemini/gemini-3.8-flash
+          # Empty so no call can fall back to the default models of another provider.
+          config.fallback_models: "[]"
+          # Keeps the author's pull request description as written.
+          github_action_config.auto_describe: "false"
