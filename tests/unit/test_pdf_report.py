@@ -39,7 +39,7 @@ def sample_config() -> RunConfig:
         task_type="binary",
         metric="roc_auc",
     )
-    return RunConfig(run_id="test-run-001", task=task, planner="scripted", llm_mode="fake")
+    return RunConfig(run_id="test-run-001", task=task, planner="scripted", llm_mode="none")
 
 
 @pytest.fixture
