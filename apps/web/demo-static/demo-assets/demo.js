@@ -135,7 +135,8 @@
     c.append(h("span", "tag", kind(s) + " · predicts " + (s.target_label || s.target)));
     c.append(h("h3", null, s.name || s.title), h("p", null, s.predicts));
     c.append(h("div", "meta", s.rows + " × " + s.cols + " · " + kb(s.bytes) + " · "));
-    const src = h("a", null, "OpenML dataset " + s.openml_id); src.href = s.openml_url; src.rel = "noopener"; src.target = "_blank";
+    const src = s.openml_url ? h("a", null, "OpenML dataset " + s.openml_id) : h("span", null, "synthetic data");
+    if (s.openml_url) { src.href = s.openml_url; src.rel = "noopener"; src.target = "_blank"; }
     c.lastChild.append(src);
     c.append(previewTable(s));
     const sha = h("div", "sha"); sha.append(h("span", null, "SHA-256 " + s.sha12 + "…"));

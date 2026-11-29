@@ -28,11 +28,20 @@ from apps.api.demo import ASSETS, WEB, run_shell  # noqa: E402
 from apps.api.demo.config import REPO_URL, DemoSettings  # noqa: E402
 from apps.api.demo.datasets import catalog  # noqa: E402
 from apps.api.demo.landing import render_landing  # noqa: E402
-from apps.api.demo.samples import public_info  # noqa: E402
+from apps.api.demo.samples import load_manifest, public_info  # noqa: E402
 from apps.api.demo.service import public_limits  # noqa: E402
 
 OUT = ROOT / "apps" / "web" / "demo-static"
 FALLBACK_API = "https://junior-ml-dev-demo.onrender.com"
+
+CARD_SAYS = "each card says whether it is from OpenML or synthetic."
+# template wording that stops being true once a sample is a synthetic stand-in
+SYNTHETIC_WORDING = (
+    ("3 real OpenML datasets", "3 sample datasets"),
+    ("Three real tables.", "Three sample tables."),
+    ("Public OpenML datasets bundled with this demo.", f"Bundled with this demo; {CARD_SAYS}"),
+    ("These are real public datasets from OpenML.", f"Sample tables; {CARD_SAYS}"),
+)
 
 
 def render_env() -> dict[str, str]:
@@ -60,6 +69,9 @@ def build(out: Path = OUT, data_dir: Path | None = None, now: datetime | None = 
     if assets.exists():
         shutil.rmtree(assets)
     shutil.copytree(ASSETS, assets)
+    if any(entry.get("synthetic") for entry in load_manifest(data).values()):
+        for real, honest in SYNTHETIC_WORDING:
+            template = template.replace(real, honest)
     pages = {
         "index.html": render_landing(metrics, template, now=now, info_json=info_json(data)),
         "run.html": run_shell(),
