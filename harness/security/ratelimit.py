@@ -41,6 +41,10 @@ class RateLimiter:
             self._state[key] = (tokens - 1.0 if allowed else tokens, now)
         return allowed
 
+    def remaining(self, key: str) -> int:
+        """Whole requests `key` could make right now."""
+        return int(self._refilled(key, self.clock()))
+
     def retry_after(self, key: str) -> float:
         """Seconds until `key` has a whole token again (0 if it has one now)."""
         return max(0.0, (1.0 - self._refilled(key, self.clock())) / self.rate)

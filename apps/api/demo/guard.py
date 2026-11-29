@@ -123,18 +123,22 @@ class GuardMiddleware(BaseHTTPMiddleware):
         if length > MAX_BODY_BYTES:
             return self._deny(413, "request body too large")
         if path == "/v1/auth/login" and not self.login_limiter.allow(ip):
-            return self._deny(429, "too many login attempts", 30)
+            return self._throttled(self.login_limiter, ip, "too many login attempts")
         if path.startswith("/datasets/") and not self.download_limiter.allow(ip):
-            return self._deny(429, "too many downloads", 30)
-        if (
-            path.startswith("/demo/api/")
-            and not (
-                method == "POST" and path == "/demo/api/runs"  # runs have their own, stricter limit
-            )
-            and not self.read_limiter.allow(ip)
-        ):
-            return self._deny(429, "too many requests", 10)
+            return self._throttled(self.download_limiter, ip, "too many downloads")
+        # run submissions have their own, stricter limit
+        metered = path.startswith("/demo/api/") and not (
+            method == "POST" and path == "/demo/api/runs"
+        )
+        if metered and not self.read_limiter.allow(ip):
+            return self._throttled(self.read_limiter, ip, "too many requests")
         response = await call_next(request)
         for k, v in SECURITY_HEADERS.items():
             response.headers.setdefault(k, v)
+        if metered:
+            response.headers["X-RateLimit-Limit"] = str(self.read_limiter.capacity)
+            response.headers["X-RateLimit-Remaining"] = str(self.read_limiter.remaining(ip))
         return response
+
+    def _throttled(self, limiter: RateLimiter, key: str, detail: str) -> Response:
+        return self._deny(429, detail, int(limiter.retry_after(key)) + 1)

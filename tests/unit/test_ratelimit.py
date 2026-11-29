@@ -41,6 +41,17 @@ def test_retry_after_counts_the_time_already_waited() -> None:
     assert rl.retry_after("a") == 0 and rl.allow("a")
 
 
+def test_remaining_reports_whole_requests_and_does_not_spend_any() -> None:
+    c = Clock()
+    rl = RateLimiter(3, 60.0, clock=c)
+    assert rl.remaining("a") == 3 and len(rl) == 0
+    assert rl.allow("a") and rl.remaining("a") == 2 and rl.remaining("a") == 2
+    c.t += 10  # half a token: not a whole request yet
+    assert rl.remaining("a") == 2
+    c.t += 10
+    assert rl.remaining("a") == 3
+
+
 def test_idle_buckets_are_dropped_without_changing_decisions() -> None:
     c = Clock()
     rl = RateLimiter(2, 60.0, clock=c)
