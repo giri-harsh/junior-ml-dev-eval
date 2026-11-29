@@ -1,1 +1,4 @@
 * text=auto eol=lf
+
+# the committed demo page embeds each sample's SHA-256, so these bytes must not be converted
+tests/fixtures/demo_samples/*.csv -text
