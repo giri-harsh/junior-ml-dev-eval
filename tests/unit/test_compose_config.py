@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -62,6 +63,25 @@ def test_ci_workflow_runs_lint_types_unit_tests_and_gitleaks() -> None:
     assert {"checks", "compose-validate"} <= set(wf["jobs"])
     assert wf["concurrency"]["cancel-in-progress"] is True
     assert all("timeout-minutes" in j for j in wf["jobs"].values())
+
+
+def test_ci_reports_branch_coverage_without_changing_or_failing_the_gate() -> None:
+    jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+    gate = [s["run"] for s in jobs["checks"]["steps"] if "pytest" in s.get("run", "")]
+    assert gate == [
+        'uv run pytest -q -m "not integration and not infra and not llm and not e2b"'
+        " --cov --cov-fail-under=91"
+    ]
+    coverage_config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    assert "branch" not in coverage_config["tool"]["coverage"]["run"]  # would change the gate
+
+    job = jobs["branch-coverage"]
+    assert job["continue-on-error"] is True
+    assert all(s.get("continue-on-error") is True for s in job["steps"])
+    assert not [j for j in jobs.values() if "branch-coverage" in str(j.get("needs", ""))]
+    runs = " ".join(s.get("run", "") for s in job["steps"])
+    assert "--cov-branch" in runs and "fail-under" not in runs
+    assert "percent_statements_covered" in runs and "percent_branches_covered" in runs
 
 
 def test_infra_workflow_has_services_compose_and_timeouts() -> None:
