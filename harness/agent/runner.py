@@ -87,7 +87,15 @@ class AgentRunner:
                         "preseeded_approval_used",
                         {"mode": cfg.mode, **payload},
                     )
-        return None if block is None else block.error
+        if block is None:
+            return None
+        if self.audit is not None:
+            self.audit.append(
+                f"agent:{cfg.run_id}",
+                "step_blocked",
+                {"tool": step.tool, "rule": block.rule, "detail": block.detail},
+            )
+        return block.error
 
     def _execute_inner(
         self,
@@ -304,6 +312,7 @@ class AgentRunner:
             "dropped": state["dropped"], "unresolved": state.get("unresolved", []),
             "review": state.get("review", {}).get("verdict"),
             "failures": state["failures"], "budget_exhausted": state.get("budget_exhausted"),
+            "blocked_steps": sum((r.error or "").startswith("blocked:") for r in records),
             "tokens": sum(r.tokens for r in records),
             "cost_usd": round(sum(r.cost_usd for r in records), 6),
             "latency_s": round(elapsed, 3), "report": state.get("report"),
