@@ -10,7 +10,7 @@ python scripts/tasks.py hooks          # pre-commit secret scan
 ## The gate (run before every merge; CI runs the same)
 
 ```bash
-python scripts/tasks.py gate           # ruff check, ruff format --check, mypy, pytest (unit)
+python scripts/tasks.py gate           # ruff check, ruff format --check, mypy, pytest + coverage
 ```
 
 `python scripts/tasks.py --help` lists every task (tests, infra tests, results rendering, docs
