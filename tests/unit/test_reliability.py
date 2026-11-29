@@ -135,3 +135,18 @@ def test_dead_letter_api_requires_admin_and_lists_jobs(
     assert [j["id"] for j in listed] == [jid]
     assert api.post(f"/v1/jobs/{jid}/requeue").status_code == 200
     assert api.post(f"/v1/jobs/{jid}/requeue").status_code == 404
+
+
+def test_requeue_api_refuses_a_run_that_already_has_a_live_job(
+    api: TestClient,  # noqa: F811
+    tmp_path: Path,  # noqa: F811
+) -> None:
+    _login(api)
+    q = runs.job_queue()
+    assert isinstance(q, SQLiteJobQueue)
+    dead = q.enqueue("r", {})
+    job = q.claim("w")
+    assert job is not None and q.fail(job, "boom", retry=False)
+    q.enqueue("r", {})  # the run was submitted again
+    assert api.post(f"/v1/jobs/{dead}/requeue").status_code == 409
+    assert q.status(dead)["status"] == "dead"

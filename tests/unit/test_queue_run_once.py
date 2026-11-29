@@ -210,3 +210,27 @@ def test_a_failing_heartbeat_does_not_stop_the_job(
     handler = lambda p: {} if wait_for(lambda: len(beats) >= 2) else None  # noqa: E731
     assert Worker(q, handler, lease_s=0.15).run_once() is True
     assert len(beats) >= 2 and q.status(jid)["status"] == "done"
+
+
+def test_a_worker_that_lost_its_lease_stops_beating_and_records_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    q = SQLiteJobQueue(tmp_path / "q.db")
+    jid = q.enqueue("r1", {})
+    real, beats = q.heartbeat, list[bool]()
+
+    def recorded(job: Job, lease_s: float) -> bool:
+        beats.append(real(job, lease_s))
+        return beats[-1]
+
+    def taken_over(payload: dict[str, Any]) -> dict[str, Any]:
+        with closing(sqlite3.connect(q.path)) as c, c:  # another claim now owns the row
+            c.execute("UPDATE jobs SET worker='b:other'")
+        assert wait_for(lambda: bool(beats))
+        time.sleep(0.3)  # several heartbeat intervals
+        return {}
+
+    monkeypatch.setattr(q, "heartbeat", recorded)
+    assert Worker(q, taken_over, lease_s=0.15).run_once() is True
+    assert beats == [False]
+    assert q.status(jid)["status"] == "running"  # the new owner's job is left alone
