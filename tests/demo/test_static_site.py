@@ -181,6 +181,44 @@ def test_planted_secrets_paths_and_values_abort_the_publish(
 
 
 @pytest.mark.parametrize(
+    ("text", "label"),
+    [
+        ("<p>run by zzpublisher today</p>", "user-name"),
+        (f"<p>{dst.ROOT}</p>", "checkout-path"),
+        (f"<p>{dst.ROOT.as_posix()}/data</p>", "checkout-path"),
+        ("<p>copied from ZZ_private_proj</p>", "private-marker"),
+        ("<p>and zz-second-marker too</p>", "private-marker"),
+    ],
+    ids=["account", "checkout", "checkout-posix", "private", "second-private"],
+)
+def test_names_read_from_this_machine_abort_the_publish(
+    site: Path, monkeypatch: pytest.MonkeyPatch, text: str, label: str
+) -> None:
+    monkeypatch.setattr(dst.Path, "home", lambda: Path("profiles") / "zzpublisher")
+    monkeypatch.setenv("DEPLOY_LEAK_MARKERS", " ZZ_private_proj, ,zz-second-marker,")
+    (site / "planted.html").write_text(text, encoding="utf-8")
+    with pytest.raises(UploadGuardError) as ei:
+        dst.check_site(site, {})
+    msg = str(ei.value)
+    assert f"planted.html [{label}]" in msg, msg
+    for value in ("zzpublisher", "ZZ_private_proj", "zz-second-marker", str(dst.ROOT)):
+        assert value not in msg
+
+
+@pytest.mark.parametrize(
+    ("account", "text"),
+    [("runner", "the test runner"), ("root", "the root cause"), ("sam", "a sample")],
+)
+def test_ordinary_words_are_not_taken_for_the_account_name(
+    site: Path, monkeypatch: pytest.MonkeyPatch, account: str, text: str
+) -> None:
+    monkeypatch.setattr(dst.Path, "home", lambda: Path("profiles") / account)
+    monkeypatch.delenv("DEPLOY_LEAK_MARKERS", raising=False)
+    (site / "words.html").write_text(f"<p>{text}</p>", encoding="utf-8")
+    assert "words.html" in dst.check_site(site, {})
+
+
+@pytest.mark.parametrize(
     "name", ["app.py", ".env", "data.csv", "cassettes/c.jsonl", "x.json", "m.joblib"]
 )
 def test_unexpected_files_never_get_published(site: Path, name: str) -> None:
@@ -240,6 +278,17 @@ def test_commit_email_comes_from_env_then_git_config_else_fails(
 def test_deploy_script_holds_no_email_address() -> None:
     text = Path(dst.__file__).read_text(encoding="utf-8")
     assert not re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}", text)
+
+
+def test_deploy_script_names_no_machine_or_private_project() -> None:
+    assert set(dst.LEAK_MARKERS) == {
+        "C:\\Users", "C:/Users", "/Users/", "/home/", "AppData", "worktrees",
+        "NEEDS_HARSH", "PROGRESS.md", "AUTOPILOT", ".env",
+    }  # fmt: skip
+    account = Path.home().name
+    if account.lower() not in {"admin", "root", "runner", "ubuntu", "user"}:
+        text = Path(dst.__file__).read_text(encoding="utf-8")
+        assert not re.search(rf"\b{re.escape(account)}\b", text)
 
 
 # --- live verification ---------------------------------------------------------------------------

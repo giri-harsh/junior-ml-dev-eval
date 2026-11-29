@@ -9,6 +9,9 @@
 ever pushed: no source code, no .env, no cassettes, no benchmark data), enables GitHub Pages from
 `main` at `/`, waits for the URL and runs `verify`. The main source repository is never touched
 and never made public. CI usage (the Pages build workflow) is reserved in scripts/budget.py first.
+
+`check` and `publish` refuse pages naming this machine's account or checkout path. Set
+DEPLOY_LEAK_MARKERS (comma-separated) to refuse other private names, such as project folders.
 """
 
 from __future__ import annotations
@@ -52,11 +55,14 @@ SITE_DIR = ROOT / "site"
 CACHE_DIR = ROOT / "data" / "demo" / "static_runs"
 ALLOWED_SUFFIX = {".html", ".css", ".svg", ".txt", ".md"}
 ALLOWED_NAMES = {".nojekyll"}
-# Text that must never appear in published pages: local paths, user names, internal docs.
+# Text that must never appear in published pages: local paths and internal docs. Names that
+# identify the publishing machine are read at run time (local_leak_patterns), never stored here.
 LEAK_MARKERS = (
-    "C:\\Users", "C:/Users", "/Users/", "/home/", "AppData", "worktrees", "2006h",
-    "NEEDS_HARSH", "PROGRESS.md", "AUTOPILOT", "Prod_rag", ".env",
+    "C:\\Users", "C:/Users", "/Users/", "/home/", "AppData", "worktrees",
+    "NEEDS_HARSH", "PROGRESS.md", "AUTOPILOT", ".env",
 )  # fmt: skip
+# Account names that are also ordinary words in the pages; their home paths are still caught.
+GENERIC_ACCOUNTS = {"admin", "root", "runner", "ubuntu", "user"}
 # Pattern leaks are reported by label only, never by the matched text.
 LEAK_PATTERNS: dict[str, re.Pattern[str]] = {
     "email-address": re.compile(
@@ -91,12 +97,28 @@ def site_files(site_dir: Path) -> list[str]:
     return files
 
 
+def local_leak_patterns() -> dict[str, re.Pattern[str]]:
+    """This machine's names, by label: this checkout's path, the account name (whole word) and
+    the comma-separated names in $DEPLOY_LEAK_MARKERS, such as private project folders."""
+    extra = os.environ.get("DEPLOY_LEAK_MARKERS", "").split(",")
+    names = {
+        "checkout-path": [str(ROOT), ROOT.as_posix()],
+        "private-marker": [m.strip() for m in extra if m.strip()],
+    }
+    out = {label: re.compile("|".join(map(re.escape, v))) for label, v in names.items() if v}
+    account = Path.home().name
+    if account and account.lower() not in GENERIC_ACCOUNTS:
+        out["user-name"] = re.compile(rf"(?<![A-Za-z0-9]){re.escape(account)}(?![A-Za-z0-9])")
+    return out
+
+
 def leak_hits(site_dir: Path, files: list[str]) -> list[tuple[str, str]]:
+    patterns = LEAK_PATTERNS | local_leak_patterns()
     out: list[tuple[str, str]] = []
     for rel in files:
         text = (site_dir / rel).read_text(encoding="utf-8", errors="replace")
         out.extend((rel, m) for m in LEAK_MARKERS if m in text)
-        out.extend((rel, label) for label, pat in LEAK_PATTERNS.items() if pat.search(text))
+        out.extend((rel, label) for label, pat in patterns.items() if pat.search(text))
     return out
 
 
