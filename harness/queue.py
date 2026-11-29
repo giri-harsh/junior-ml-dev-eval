@@ -95,7 +95,7 @@ class SQLiteJobQueue:
             row = c.execute(
                 "SELECT id, run_id, payload, attempts FROM jobs AS j WHERE (status='queued' "
                 "OR (status='running' AND lease_until < ?)) AND NOT EXISTS ("
-                # never a second worker on one run (older versions could queue duplicates)
+                # skip a run another job holds on a live lease (old versions queued duplicates)
                 "SELECT 1 FROM jobs AS o WHERE o.run_id=j.run_id AND o.id<>j.id "
                 "AND o.status='running' AND o.lease_until >= ?) ORDER BY created LIMIT 1",
                 (now, now),

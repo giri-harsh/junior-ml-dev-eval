@@ -1,4 +1,4 @@
-"""One queued run must only ever be executing in one place."""
+"""At most one live execution per run, with lease-based reclaim."""
 
 from __future__ import annotations
 
@@ -147,7 +147,7 @@ def test_only_the_lease_owner_can_heartbeat_complete_or_fail(
     assert q.status(jid)["status"] == "done"
 
 
-def test_a_job_whose_worker_process_dies_is_reclaimed_exactly_once(tmp_path: Path) -> None:
+def test_a_job_whose_worker_process_dies_is_reclaimed_by_one_worker(tmp_path: Path) -> None:
     db = tmp_path / "q.db"
     jid = SQLiteJobQueue(db).enqueue("r1", {})
     crash = (
