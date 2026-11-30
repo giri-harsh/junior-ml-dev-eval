@@ -68,7 +68,7 @@ services:
       - --port=5000
       - --backend-store-uri=postgresql+psycopg2://jmd:jmd@postgres:5432/jmd
       - --default-artifact-root=/mlartifacts
-    ports: ["5000:5000"]
+    ports: ["${MLFLOW_PORT:-5000}:5000"]
     volumes: ["mlartifacts:/mlartifacts"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -86,10 +86,16 @@ services:
       context: ../..
       dockerfile: deploy/compose/scorer.Dockerfile
     environment:
-      SCORER_SECRET: ${SCORER_SECRET:?set SCORER_SECRET in .env}
-    ports: ["8001:8001"]
+      SCORER_SECRET: ${SCORER_SECRET:-dev-scorer}
+      SCORER_DATA: /scorer_data
+    ports: ["${SCORER_PORT:-8001}:8001"]
     volumes: ["scorer_data:/scorer_data:ro"]
     mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8001/healthz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
 
   # app profile: the API and the arq worker on top of the micro services.
   # Usage: docker compose -f deploy/compose/docker-compose.yml --profile app up -d --wait
@@ -152,11 +158,11 @@ services:
     image: langfuse/langfuse:2
     environment:
       DATABASE_URL: postgresql://jmd:jmd@postgres:5432/jmd
-      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3000}
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-local-dev-only}
       SALT: ${LANGFUSE_SALT:-local-dev-only}
       TELEMETRY_ENABLED: "false"
-    ports: ["3000:3000"]
+    ports: ["${LANGFUSE_PORT:-3000}:3000"]
     depends_on:
       postgres: {condition: service_healthy}
 

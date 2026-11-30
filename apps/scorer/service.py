@@ -64,8 +64,10 @@ def create_app(scorer_root: Path | None = None) -> FastAPI:
     app = FastAPI(title="scorer")
 
     @app.get("/healthz")
-    def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+    def healthz() -> dict[str, str | int]:
+        # a count only: which tasks hold labels is not something to publish unauthenticated
+        prepared = sum(p.is_file() for p in root.glob("*/test_labels.parquet"))
+        return {"status": "ok", "tasks_prepared": prepared}
 
     @app.post("/v1/score-predictions", response_model=ScoreResponse)
     async def score(
