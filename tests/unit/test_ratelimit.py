@@ -29,3 +29,14 @@ def test_keys_are_independent_and_config_is_validated() -> None:
     assert rl.allow("a") and not rl.allow("a") and rl.allow("b")
     with pytest.raises(ValueError):
         RateLimiter(0, 10.0)
+
+
+def test_refund_returns_one_token_and_never_exceeds_capacity() -> None:
+    rl = RateLimiter(2, 60.0, clock=Clock())
+    assert rl.allow("a") and rl.allow("a") and not rl.allow("a")
+    rl.refund("a")
+    assert rl.allow("a") and not rl.allow("a")
+    for _ in range(5):
+        rl.refund("a")
+    rl.refund("never-seen")
+    assert [rl.allow("a") for _ in range(3)] == [True, True, False]
