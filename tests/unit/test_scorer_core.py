@@ -139,6 +139,18 @@ def test_binary_auc_perfect(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert _post(c, spec.name, perfect).json()["score"] == 1.0  # type: ignore[attr-defined]
 
 
+def test_scorer_health_counts_prepared_tasks_without_naming_them(tmp_path: Path) -> None:
+    client = TestClient(create_app(tmp_path / "scorer"))
+    assert client.get("/healthz").json() == {"status": "ok", "tasks_prepared": 0}
+    spec = _spec("credit-g")
+    df, _ = synthetic(spec)
+    write_split(df, spec, tmp_path / "agent", tmp_path / "scorer")
+    (tmp_path / "scorer" / "empty-task").mkdir()
+    body = client.get("/healthz")
+    assert body.json() == {"status": "ok", "tasks_prepared": 1}
+    assert "credit-g" not in body.text
+
+
 def test_scorer_rejects_bad_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     c, spec, labels = _client(tmp_path, monkeypatch, "cpu_act")
     good = pd.DataFrame({"row_id": labels.row_id, "pred": 1.0})
