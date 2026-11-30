@@ -17,7 +17,7 @@ reviewer sign off, and writes a report plus a model card. Deployment is gated by
 >
 > **Live demo:** [![live demo](https://img.shields.io/badge/live%20demo-ml.harshgiri.site-46E3B7)](https://ml.harshgiri.site) https://ml.harshgiri.site (fallback: https://junior-ml-dev-demo.onrender.com; three public OpenML datasets you can preview and download with their SHA-256 hashes, scripted planner, a live progress page narrated by a small illustrated junior ML dev whose pose and words follow the agent's real step log, and a visual report with the answer in one sentence, a diagram of what the agent did, three charts and a time breakdown; there is no upload: "bring your own CSV" is marked coming soon and the server accepts no files; it sleeps when idle: health 32.7 s after idle, then the run worker loads and does one warm-up run before it takes work, so the first run after idle takes about 3 minutes (181.5 s measured), then a sample run p50 52.0 s; the free 0.1 vCPU forced FLAML off and the leakage detectors to be skipped, see [docs/ws/R.md](docs/ws/R.md)). Static precomputed examples: https://giri-harsh.github.io/junior-ml-dev-demo/ . The demo runs on Render free (0.1 vCPU, 512 MB) with FLAML and the leakage detectors disabled to meet the time limit; the full pipeline is benchmarked separately ([docs/RESULTS.md](docs/RESULTS.md)). The E2B sandbox backend ran live: 20/20 execs, total p50 1.87 s / p95 2.67 s ([docs/ws/A.md](docs/ws/A.md)).
 >
-> **How to verify.** Verified via local quality gate: ruff, format, mypy, pytest — 683 tests, 91.8% coverage (floor 91%). Run it with `python scripts/tasks.py gate`.
+> **How to verify.** `python scripts/tasks.py gate` runs ruff, the format check, mypy and the tests with the 91% line-coverage floor.
 >
 > **Limitations.** The S3 service in compose is a moto stand-in (MinIO not pullable), the E2B backend
 > ran live once (20/20 execs, [docs/ws/A.md](docs/ws/A.md)), the local subprocess sandbox is **not** isolation, per-task differences below ~0.02
@@ -84,6 +84,13 @@ Re-run an agent from the CLI (re-running the same command resumes after a crash)
 ```bash
 uv run python -m harness.agent.cli run --config run.json --db data/runs.db
 ```
+
+**API keys.** The live LLM gateway and the live `llm` test read only `GEMINI_API_KEY`, `GROQ_API_KEY`
+and `E2B_API_KEY` from the `.env` file at the repository root, whatever the working directory. To use
+another file, set `JMD_ENV_FILE` to its path in your shell. It replaces the repository `.env`: if
+that file does not exist, nothing is loaded. A variable that already has a non-empty value in your
+environment is not overwritten. The API does not load `.env` itself, and the deploy scripts have
+their own handling.
 
 ## Layout
 

@@ -75,7 +75,7 @@ def call(key: str, method: str, path: str, body: Any = None, timeout: float = 60
                  "Content-Type": "application/json"},
     )  # fmt: skip
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 # URL starts with API
             raw = r.read()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
@@ -154,12 +154,14 @@ def cmd_wait(key: str, sid: str, timeout_s: int = 1500) -> int:
 def http(
     url: str, method: str = "GET", body: Any = None, timeout: float = 120
 ) -> tuple[int, Any, float]:
+    if not url.startswith("https://"):  # the service URL comes from an API response
+        raise ValueError(f"refusing non-https URL: {url[:60]}")
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"Content-Type": "application/json"})  # fmt: skip
     t0 = time.perf_counter()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310 # https checked above
             raw = r.read()
             code = r.status
     except urllib.error.HTTPError as e:

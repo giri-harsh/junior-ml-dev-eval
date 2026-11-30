@@ -53,15 +53,18 @@ def hooks() -> int:
 
 
 def gate() -> int:
-    """The merge gate: ruff check, ruff format --check, mypy, unit tests."""
+    """The merge gate, same checks as CI: ruff check, ruff format --check, mypy, tests with
+    the coverage floor."""
     return (
         run("uv", "run", "ruff", "check", ".")
         or run("uv", "run", "ruff", "format", "--check", ".")
         or run("uv", "run", "mypy")
         or run(
-            "uv", "run", "pytest", "-q", "-m", "not infra and not llm and not compose and not e2b"
+            "uv", "run", "pytest", "-q",
+            "-m", "not integration and not infra and not llm and not e2b",
+            "--cov", "--cov-fail-under=91",
         )
-    )
+    )  # fmt: skip
 
 
 def docs() -> int:

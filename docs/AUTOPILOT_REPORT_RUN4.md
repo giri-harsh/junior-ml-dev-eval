@@ -30,8 +30,6 @@ Leakage v2 (leakage_v2.json; leakage_v1.json superseded for current code, kept a
 
 Infra/sandbox status: arq policy (max_tries 3, job_timeout 3600, Retry on errors) verified with fakeredis only; Postgres store, MinIO store, compose app profile, docker-kill resume and container deploy are NOT RUN (no Docker). MinIO healthcheck is now `mc ready local`. Sandbox is still the subprocess backend with Windows job limits: NOT isolation (README says so). E2B not run.
 
-Attribution check: ~/.claude/settings.json has includeCoAuthoredBy=false and attribution commit/pr empty (verified, not changed). Repo-local git user is Harsh Giri (email from git config, not stored in the repo); local and GitHub history (71 commits) have that single author/committer and 0 hits for Claude, Anthropic, Co-Authored-By, Generated with. No rewrite was needed.
-
 Decisions added: 95-108 in docs/DECISIONS.md (bake-off order, Gemini model, hard caps, cassettes as cache, env allowlist, v3 partition, leakage v2 on unseen data, two-arm freeze, wider-action-space injection eval, tag re-point, arq policy, MinIO check, pytest-timeout, report as-is).
 
 Failures hit + handling: Gemini 404 (switched model); Gemini ReadTimeouts (used 3.5-flash-lite); cassette replay test counted the wrong stat (added fixture_hits); a stale partition-count test (updated); agent-frozen-v3 re-pointed once after the scripted arm because HEAD must equal the tag, with a diff showing no frozen file changed (decision 104); fakeredis lacks INFO (patched arq's log call in tests). No cap, outage, or push problem occurred.

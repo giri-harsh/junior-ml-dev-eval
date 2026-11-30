@@ -120,6 +120,14 @@ def _preview(path: str, sha: str, n: int) -> tuple[tuple[str, ...], tuple[tuple[
     return head, tuple(rows)
 
 
+def _synthetic(columns: tuple[str, ...]) -> dict[str, Any]:
+    """Card fields for a generated stand-in (manifest `"synthetic": true`): same columns only."""
+    text = f"Synthetic rows with the same {len(columns)} columns; not real data about anyone."
+    name = "Synthetic stand-in data"
+    return {"title": name, "name": name, "predicts": text, "blurb": text,
+            "openml_id": None, "openml_url": ""}  # fmt: skip
+
+
 def catalog(data_dir: Path) -> list[dict[str, Any]]:
     """One entry per sample present on disk: card text, sizes, source, hash and a 5-row preview."""
     have = load_manifest(data_dir)
@@ -151,6 +159,8 @@ def catalog(data_dir: Path) -> list[dict[str, Any]]:
                 },
             }
         )  # fmt: skip
+        if e.get("synthetic"):
+            out[-1].update(_synthetic(head))
     return out
 
 

@@ -80,6 +80,17 @@ def test_render_env_helpers_read_only_named_keys_and_handle_indent(tmp_path: Pat
     assert lines == ["DEMO_ADMIN_PASSWORD=pw2"]
 
 
+def test_render_verify_requests_refuse_non_https_urls(tmp_path: Path) -> None:
+    import pytest
+
+    secret = tmp_path / "secret.json"
+    secret.write_text("{}", encoding="utf-8")
+    dr = _deploy_render()
+    for url in (secret.as_uri(), "http://example.invalid/health"):
+        with pytest.raises(ValueError, match="https"):
+            dr.http(url)  # type: ignore[attr-defined]
+
+
 def test_leakage_budget_can_only_be_lowered(monkeypatch: object) -> None:
     import pytest
 

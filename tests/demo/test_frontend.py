@@ -15,6 +15,8 @@ from scripts import build_frontend
 
 REPO = Path(__file__).resolve().parents[2]
 FRONT = "https://ml.harshgiri.site"
+# the datasets the committed page was built from; data/ is git-ignored, so CI never has it
+SAMPLES = REPO / "tests" / "fixtures" / "demo_samples"
 
 
 def test_health_reports_readiness_and_early_runs_get_503(
@@ -47,7 +49,7 @@ def test_cors_allows_only_the_frontend_and_local_dev(client: TestClient) -> None
 
 
 def test_committed_static_frontend_is_current(tmp_path: Path) -> None:
-    built = build_frontend.build(tmp_path)
+    built = build_frontend.build(tmp_path, data_dir=SAMPLES)
     committed = REPO / "apps" / "web" / "demo-static"
     stamp = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d UTC")
     for rel in built:

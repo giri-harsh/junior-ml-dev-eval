@@ -7,6 +7,7 @@ that works alongside the existing HTML/MD report generation in report.py.
 from __future__ import annotations
 
 import html
+import re
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -16,10 +17,12 @@ from weasyprint import HTML  # type: ignore[import-untyped]
 from harness.agent.models import RunConfig
 from harness.policies.untrusted import sanitize_text
 
+_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+
 
 def _t(v: object, n: int = 60) -> str:
-    """Sanitize and HTML-escape untrusted text."""
-    return html.escape(sanitize_text(v, n))
+    """Sanitize untrusted text, drop markup tags, and HTML-escape what is left."""
+    return html.escape(_TAG.sub("", sanitize_text(v, 10_000))[:n])
 
 
 def _format_metric(metric: str, value: float) -> str:

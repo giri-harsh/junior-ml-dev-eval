@@ -13,7 +13,9 @@ concurrency:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The serial test step alone has measured 17 to 35 minutes on a Windows machine. It stays
+    # serial: several tests assert wall-clock budgets and failed when run in parallel.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -27,6 +29,37 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Reports branch coverage and gates nothing, so every step may fail. It runs the tests a second
+  # time: --cov-branch in the checks job would turn its line-only floor into a combined figure.
+  branch-coverage:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with: {fetch-depth: 0}
+      - uses: astral-sh/setup-uv@v3
+        continue-on-error: true
+        with: {enable-cache: true}
+      - run: uv sync --python 3.11 --group dev --extra infra
+        continue-on-error: true
+      - run: uv run pytest -q -m "not integration and not infra and not llm and not e2b" --cov --cov-branch --cov-report=json:branch-coverage.json
+        continue-on-error: true
+        # Below the job limit, so that a slow run ends this step and not the job.
+        timeout-minutes: 38
+      - name: Print line and branch coverage
+        continue-on-error: true
+        run: |
+          uv run python - <<'EOF'
+          import json
+          t = json.load(open("branch-coverage.json"))["totals"]
+          print(f"line coverage: {t['percent_statements_covered']:.2f}% "
+                f"({t['covered_lines']}/{t['num_statements']} statements)")
+          print(f"branch coverage: {t['percent_branches_covered']:.2f}% "
+                f"({t['covered_branches']}/{t['num_branches']} branches)")
+          EOF
 
   compose-validate:
     runs-on: ubuntu-latest

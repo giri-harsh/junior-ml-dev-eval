@@ -1,0 +1,28 @@
+{
+ "samples": [
+  {
+   "key": "diabetes",
+   "rows": 768,
+   "cols": 9,
+   "bytes": 33181,
+   "sha256": "a4b30b4fba0c3557fce8849128851fa744a92e548c9029790dfaa4437cfc7e42",
+   "synthetic": true
+  },
+  {
+   "key": "credit-g",
+   "rows": 1000,
+   "cols": 21,
+   "bytes": 151322,
+   "sha256": "821eb5b994336809e4516b0192c373b54b1c885d115135edb05be95475f3753b",
+   "openml_id": 31
+  },
+  {
+   "key": "wine-quality",
+   "rows": 1599,
+   "cols": 12,
+   "bytes": 93581,
+   "sha256": "3060ec4dd5430a2b73c78a9281bd50105237834defcb1267e0818802cf495177",
+   "openml_id": 40691
+  }
+ ]
+}
