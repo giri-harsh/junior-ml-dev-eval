@@ -16,6 +16,7 @@ from apps.api.routes import datasets
 from apps.api.store import LocalObjectStore
 from datastory.pii import scan_pii
 from datastory.quality import quality_report
+from harness.security import auth
 
 
 def _clean(n: int = 400) -> pd.DataFrame:
@@ -96,9 +97,12 @@ def test_pii_scan_flags_only_columns() -> None:
 
 
 @pytest.fixture
-def client(tmp_path: Path) -> TestClient:
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("JWT_SECRET", "jwt-secret-for-upload-tests-only")
     datasets.set_store(LocalObjectStore(tmp_path / "store"))
-    yield TestClient(app)  # type: ignore[misc]
+    signed_in = TestClient(app)
+    signed_in.cookies.set(auth.COOKIE, auth.issue_token("root"))
+    yield signed_in  # type: ignore[misc]
     datasets.set_store(None)
 
 
