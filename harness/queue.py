@@ -2,8 +2,9 @@
 
 Jobs are leased: the worker renews the lease while the job runs, so a worker that dies mid-run
 leaves a `running` row whose lease expires, and the next `claim` re-delivers it (the agent resumes
-from its checkpoints). Attempts are bounded. A run has at most one live (queued or running) job,
-and each claim gets its own owner token: a worker that has been taken over can no longer renew,
+from its checkpoints). Attempts are bounded. A run has at most one live job (queued, or running on
+an unexpired lease; an expired one is `superseded` when a new job for its run is admitted), and
+each claim gets its own owner token: a worker that has been taken over can no longer renew,
 complete or fail the job. The queue cannot stop that worker's handler, so a job's side effects
 are at-least-once. These guarantees are the SQLite queue's; arq has its own delivery rules.
 """
@@ -68,13 +69,24 @@ class SQLiteJobQueue:
         conn.execute("PRAGMA journal_mode=WAL")
         return conn
 
-    @staticmethod
-    def _refuse_if_live(c: sqlite3.Connection, run_id: str) -> None:
-        """Call inside a write transaction, so the check and the write cannot be split."""
+    def _refuse_if_live(self, c: sqlite3.Connection, run_id: str) -> None:
+        """Call inside a write transaction, so the check and the write cannot be split.
+
+        A running job whose lease has run out is not live: it is retired as `superseded` (its
+        worker can no longer renew, complete or fail it) so the new job replaces it.
+        """
+        now = self.clock()
         if c.execute(
-            "SELECT 1 FROM jobs WHERE run_id=? AND status IN ('queued','running')", (run_id,)
+            "SELECT 1 FROM jobs WHERE run_id=? AND (status='queued' OR (status='running'"
+            " AND lease_until >= ?))",
+            (run_id, now),
         ).fetchone():
             raise DuplicateJob(f"run {run_id} already has a queued or running job")
+        c.execute(
+            "UPDATE jobs SET status='superseded', lease_until=NULL"
+            " WHERE run_id=? AND status='running'",
+            (run_id,),
+        )
 
     def enqueue(self, run_id: str, payload: dict[str, Any]) -> str:
         jid = uuid.uuid4().hex[:16]

@@ -265,3 +265,36 @@ def test_claim_judges_leases_by_the_time_it_holds_the_write_lock(
     monkeypatch.setattr(q, "_conn", lambda: _LockWait(real(), clock, wait_s=10))
     job = q.claim("b", lease_s=5)  # ... but expired once b holds the lock
     assert job is not None and job.id == jid and job.attempts == 2
+
+
+def test_an_expired_running_job_does_not_block_a_new_job_for_its_run(tmp_path: Path) -> None:
+    clock = Clock()
+    q = SQLiteJobQueue(tmp_path / "q.db", clock=clock)
+    old = q.enqueue("r1", {})
+    stale = q.claim("a", lease_s=5)
+    assert stale
+    with pytest.raises(DuplicateJob):  # still live
+        q.enqueue("r1", {})
+    clock.t += 10  # a died; its lease ran out
+    new = q.enqueue("r1", {"resume": True})
+    assert q.status(old)["status"] == "superseded"
+    assert not q.heartbeat(stale) and not q.complete(stale) and not q.fail(stale, "late")
+    job = q.claim("b")
+    assert job and job.id == new and q.claim("c") is None  # one live job, the new one
+
+
+def test_an_expired_running_job_does_not_block_requeueing_a_dead_one(tmp_path: Path) -> None:
+    clock = Clock()
+    q = SQLiteJobQueue(tmp_path / "q.db", clock=clock)
+    dead = q.enqueue("r1", {})
+    with closing(sqlite3.connect(q.path)) as c, c:  # dead job plus an older version's live row
+        c.execute("UPDATE jobs SET status='dead' WHERE id=?", (dead,))
+        c.execute(
+            "INSERT INTO jobs VALUES ('old', 'r1', '{}', 'running', 1, ?, 'x:1', NULL, 0)",
+            (clock.t + 5,),
+        )
+    with pytest.raises(DuplicateJob):
+        q.requeue_dead(dead)
+    clock.t += 10
+    assert q.requeue_dead(dead)
+    assert q.status("old")["status"] == "superseded" and q.status(dead)["status"] == "queued"
