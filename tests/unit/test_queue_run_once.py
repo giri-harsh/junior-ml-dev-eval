@@ -234,3 +234,34 @@ def test_a_worker_that_lost_its_lease_stops_beating_and_records_nothing(
     assert Worker(q, taken_over, lease_s=0.15).run_once() is True
     assert beats == [False]
     assert q.status(jid)["status"] == "running"  # the new owner's job is left alone
+
+
+class _LockWait:
+    """A connection whose BEGIN IMMEDIATE takes `wait_s` of (fake) time, as when it queues for
+    the write lock behind another writer."""
+
+    def __init__(self, conn: sqlite3.Connection, clock: Clock, wait_s: float) -> None:
+        self._conn, self._clock, self._wait_s = conn, clock, wait_s
+
+    def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        cursor = self._conn.execute(sql, *args)
+        if sql == "BEGIN IMMEDIATE":
+            self._clock.t += self._wait_s
+        return cursor
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def test_claim_judges_leases_by_the_time_it_holds_the_write_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    q = SQLiteJobQueue(tmp_path / "q.db", clock=clock)
+    jid = q.enqueue("r1", {})
+    assert q.claim("a", lease_s=5)  # a's lease ends at t+5; a then dies
+    clock.t += 3  # still live when b asks ...
+    real = q._conn
+    monkeypatch.setattr(q, "_conn", lambda: _LockWait(real(), clock, wait_s=10))
+    job = q.claim("b", lease_s=5)  # ... but expired once b holds the lock
+    assert job is not None and job.id == jid and job.attempts == 2

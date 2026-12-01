@@ -89,9 +89,9 @@ class SQLiteJobQueue:
         return jid
 
     def claim(self, worker_id: str, lease_s: float = 300.0) -> Job | None:
-        now = self.clock()
         with closing(self._conn()) as c:
             c.execute("BEGIN IMMEDIATE")
+            now = self.clock()  # after the lock wait, so a lease that ran out meanwhile counts
             row = c.execute(
                 "SELECT id, run_id, payload, attempts FROM jobs AS j WHERE (status='queued' "
                 "OR (status='running' AND lease_until < ?)) AND NOT EXISTS ("
