@@ -298,3 +298,37 @@ def test_an_expired_running_job_does_not_block_requeueing_a_dead_one(tmp_path: P
     clock.t += 10
     assert q.requeue_dead(dead)
     assert q.status("old")["status"] == "superseded" and q.status(dead)["status"] == "queued"
+
+
+def _claim_steps(tmp_path: Path, siblings: int, monkeypatch: pytest.MonkeyPatch) -> int:
+    """SQLite VM steps for one claim over `siblings` expired legacy rows and one live row."""
+    clock = Clock()
+    q = SQLiteJobQueue(tmp_path / f"q{siblings}.db", clock=clock)
+    with closing(sqlite3.connect(q.path)) as c, c:
+        c.executemany(
+            "INSERT INTO jobs VALUES (?, 'r1', '{}', 'running', 1, ?, 'x', NULL, ?)",
+            [(f"old{i:05d}", clock.t - 1, i) for i in range(siblings)],
+        )
+        c.execute(  # the live lease sits last in index order
+            "INSERT INTO jobs VALUES ('live', 'r1', '{}', 'running', 1, ?, 'y', NULL, ?)",
+            (clock.t + 100, siblings),
+        )
+    steps = [0]
+    real = q._conn
+
+    def counted() -> sqlite3.Connection:
+        conn = real()
+        conn.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1) or 0, 1)
+        return conn
+
+    monkeypatch.setattr(q, "_conn", counted)
+    assert q.claim("w") is None  # every expired row is blocked by the live one
+    return steps[0]
+
+
+def test_claim_cost_grows_linearly_with_legacy_siblings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    small = _claim_steps(tmp_path, 40, monkeypatch)
+    large = _claim_steps(tmp_path, 160, monkeypatch)
+    assert large / small < 8, (small, large)  # 4x rows: about 4x linear, 16x quadratic

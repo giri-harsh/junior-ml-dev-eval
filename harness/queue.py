@@ -63,6 +63,10 @@ class SQLiteJobQueue:
                 " lease_until REAL, worker TEXT, error TEXT, created REAL NOT NULL)"
             )
             c.execute("CREATE INDEX IF NOT EXISTS jobs_run ON jobs (run_id, status)")
+            # lets claim's live-sibling probe seek the lease instead of scanning a run's rows
+            c.execute(
+                "CREATE INDEX IF NOT EXISTS jobs_run_lease ON jobs (run_id, status, lease_until)"
+            )
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=30, isolation_level=None)
