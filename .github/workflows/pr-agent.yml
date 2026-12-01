@@ -1,8 +1,8 @@
 name: pr-agent
 
+# Runs only on an exact "/review" or "/improve" comment; no pull_request trigger, so nothing runs
+# on its own.
 on:
-  pull_request:
-    types: [opened, reopened, ready_for_review]
   issue_comment:
     types: [created]
 
@@ -11,7 +11,9 @@ permissions: {}
 jobs:
   review:
     # issue_comment runs with secrets for any commenter, so the guard step re-checks everything.
-    if: github.event_name == 'pull_request' || github.event.issue.pull_request
+    if: >-
+      github.event.issue.pull_request
+      && (github.event.comment.body == '/review' || github.event.comment.body == '/improve')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -23,8 +25,8 @@ jobs:
         id: guard
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
           COMMENTER_TYPE: ${{ github.event.comment.user.type }}
           COMMENTER_ASSOCIATION: ${{ github.event.comment.author_association }}
           # Presence only: the key itself is not given to this step.
@@ -36,13 +38,16 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
             exit 0
           }
-          if [ "$EVENT_NAME" = "issue_comment" ]; then
-            [ "$COMMENTER_TYPE" != "Bot" ] || skip "comment is from a bot"
-            case "$COMMENTER_ASSOCIATION" in
-              OWNER | MEMBER | COLLABORATOR) ;;
-              *) skip "commenter is not an owner, member or collaborator" ;;
-            esac
-          fi
+          # Anything else (for example "/gemini review") is not for PR-Agent.
+          case "$COMMENT_BODY" in
+            /review | /improve) ;;
+            *) skip "comment is not exactly /review or /improve" ;;
+          esac
+          [ "$COMMENTER_TYPE" != "Bot" ] || skip "comment is from a bot"
+          case "$COMMENTER_ASSOCIATION" in
+            OWNER | MEMBER | COLLABORATOR) ;;
+            *) skip "commenter is not an owner, member or collaborator" ;;
+          esac
           head_repo=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.repo.full_name')
           [ "$head_repo" = "$GITHUB_REPOSITORY" ] || skip "pull request head is not in this repository"
           [ -n "$KEY_PRESENT" ] || skip "repository secret GEMINI_API_KEY is not set"
@@ -56,8 +61,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GOOGLE_AI_STUDIO.GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          config.model: gemini/gemini-3.8-flash
-          # Empty so no call can fall back to the default models of another provider.
-          config.fallback_models: "[]"
-          # Keeps the author's pull request description as written.
-          github_action_config.auto_describe: "false"
+          # Free tier only. Both answered a probe with 200 on 2026-12-01 and have separate
+          # per-model daily quotas; the fallback names only Gemini, never another provider.
+          config.model: gemini/gemini-3.5-flash-lite
+          config.fallback_models: '["gemini/gemini-3.1-flash-lite"]'
+          # Neither model is in PR-Agent's token table; prompts are capped at max_model_tokens (32000).
+          config.custom_model_max_tokens: "32000"
+          # Up to 3 same-model retries on 429/5xx, honouring Retry-After or exponential backoff.
+          config.num_retries: "3"
+          # On final failure post nothing: no failure comments, no progress comments, no reaction.
+          # /review still posts a temporary "Preparing review..." comment and deletes it afterwards.
+          pr_reviewer.publish_review_failure_comment: "false"
+          pr_code_suggestions.publish_failure_comment: "false"
+          config.publish_output_progress: "false"
+          config.reaction_on_start: ""
