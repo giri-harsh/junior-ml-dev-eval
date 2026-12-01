@@ -200,13 +200,15 @@ class Worker:
     `request_stop()` (or SIGTERM via `install_signal_handlers`) stops it claiming new jobs; the
     job in hand is allowed to finish (up to `grace_s` in `run_forever`); if it does not, the
     renewals stop, its lease expires and another worker resumes the run from the last
-    checkpoint."""
+    checkpoint. With `max_run_s`, renewals also stop once a job has run that long, so a handler
+    that hangs while its heartbeat thread stays healthy cannot hold the run forever."""
 
     def __init__(
         self, queue: SQLiteJobQueue, handler: Callable[[dict[str, Any]], dict[str, Any]],
-        worker_id: str = "w1", lease_s: float = 300.0,
+        worker_id: str = "w1", lease_s: float = 300.0, max_run_s: float | None = None,
     ) -> None:  # fmt: skip
         self.queue, self.handler, self.worker_id, self.lease_s = queue, handler, worker_id, lease_s
+        self.max_run_s = max_run_s
         self._stop = threading.Event()
         self._abandoned = threading.Event()
 
@@ -224,7 +226,8 @@ class Worker:
         if job is None:
             return False
         done = threading.Event()
-        beat = threading.Thread(target=self._heartbeat, args=(job, done), daemon=True)
+        deadline = None if self.max_run_s is None else time.monotonic() + self.max_run_s
+        beat = threading.Thread(target=self._heartbeat, args=(job, done, deadline), daemon=True)
         beat.start()
         error: str | None = None
         try:
@@ -239,10 +242,13 @@ class Worker:
             log.warning("job %s: result ignored, this worker no longer holds it", job.id)
         return True
 
-    def _heartbeat(self, job: Job, done: threading.Event) -> None:
-        """Renew the lease until the job ends, is given up on, or is taken over."""
+    def _heartbeat(self, job: Job, done: threading.Event, deadline: float | None = None) -> None:
+        """Renew the lease until the job ends, is given up on, is taken over, or hits `deadline`."""
         while not done.wait(self.lease_s / 3):
             if self._abandoned.is_set():
+                return
+            if deadline is not None and time.monotonic() >= deadline:
+                log.warning("job %s: ran past max_run_s; its lease will expire", job.id)
                 return
             try:
                 held = self.queue.heartbeat(job, self.lease_s)

@@ -332,3 +332,27 @@ def test_claim_cost_grows_linearly_with_legacy_siblings(
     small = _claim_steps(tmp_path, 40, monkeypatch)
     large = _claim_steps(tmp_path, 160, monkeypatch)
     assert large / small < 8, (small, large)  # 4x rows: about 4x linear, 16x quadratic
+
+
+def test_a_job_past_max_run_s_stops_being_renewed_and_can_be_recovered(tmp_path: Path) -> None:
+    q = SQLiteJobQueue(tmp_path / "q.db")
+    jid = q.enqueue("r1", {})
+    started, release = threading.Event(), threading.Event()
+
+    def stuck(payload: dict[str, Any]) -> dict[str, Any]:
+        started.set()
+        release.wait(30)  # blocked: makes no progress, but its heartbeat thread is healthy
+        return {}
+
+    worker = Worker(q, stuck, worker_id="a", lease_s=0.3, max_run_s=0.6)
+    t = threading.Thread(target=worker.run_once)
+    t.start()
+    try:
+        assert started.wait(5)
+        got: list[Job | None] = []
+        assert wait_for(lambda: got.append(q.claim("b")) or got[-1] is not None)
+        job = got[-1]
+        assert job is not None and job.id == jid and job.attempts == 2
+    finally:
+        release.set()
+        t.join(10)
