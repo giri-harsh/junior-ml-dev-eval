@@ -184,8 +184,9 @@ class DemoService:
             Path(str(qpath) + suffix).unlink(missing_ok=True)
         self.queue = SQLiteJobQueue(qpath, max_attempts=1)
         self.worker = Worker(
-            self.queue, self._handle, worker_id="demo", lease_s=settings.max_wall_s + 60
-        )
+            self.queue, self._handle, worker_id="demo", lease_s=settings.max_wall_s + 60,
+            max_run_s=settings.max_wall_s + 60,  # the job is killed at max_wall_s anyway
+        )  # fmt: skip
         self._thread: threading.Thread | None = None
 
     # --- storage ------------------------------------------------------------------------------

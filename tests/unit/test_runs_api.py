@@ -111,6 +111,25 @@ def test_deploy_approval_flow_through_the_api(
     assert api.post(f"/v1/approvals/{aid}/approve").status_code == 200  # token exists, but unused
 
 
+def test_a_second_resume_while_a_job_is_live_is_refused(
+    api: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEPLOY_DIR", str(tmp_path / "deploy"))
+    _login(api)
+    did = api.post("/v1/datasets", files={"file": ("d.csv", make_csv(tmp_path).read_bytes())})
+    did = did.json()["dataset_id"]
+    body = {"dataset_id": did, "target": "y", "task_type": "binary", "metric": "roc_auc",
+            "deploy": True, "budget": {"flaml_budget_s": 0, "tune_trials": 0}}  # fmt: skip
+    rid = api.post("/v1/runs", json=body).json()["run_id"]
+    assert runs.work_once()
+    aid = api.get(f"/v1/runs/{rid}").json()["result"]["pending_approval"]["approval_id"]
+    token = api.post(f"/v1/approvals/{aid}/approve").json()["token"]
+    first = api.post(f"/v1/runs/{rid}/resume", json={"approval_token": token})
+    second = api.post(f"/v1/runs/{rid}/resume", json={"approval_token": token})
+    assert [first.status_code, second.status_code] == [202, 409]
+    assert runs.work_once() is True and runs.work_once() is False  # exactly one job was queued
+
+
 def test_run_submission_is_rate_limited(
     api: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

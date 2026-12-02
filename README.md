@@ -53,6 +53,15 @@ Key properties, each backed by tests:
 
 - **Resumable.** Every step is checkpointed; a hard-killed run resumes at the first unfinished step
   (`tests/unit/test_agent_runner.py::test_resume_after_hard_kill_matches_uninterrupted_run`).
+- **Queue (SQLite).** At most one live execution per run, with lease-based reclaim, where "live"
+  means holding an unexpired lease. A worker renews its lease (300 s by default) while a job runs; if
+  renewals stop, a later claim after expiry takes the job over (3 attempts by default, then `dead`).
+  This is not a hard lock: a worker that is still running but cannot renew for a whole lease (failing
+  heartbeats, a stalled process, a forward clock jump) can overlap its replacement. Once taken over it
+  can no longer renew, complete or fail the job, but the queue cannot stop its handler. Side effects
+  of a crashed or taken-over job can repeat: the run resumes from its last checkpoint, so a step that
+  was not checkpointed runs again. This covers the SQLite queue on one host, not the arq queue or
+  `harness.agent.cli`, which runs without a queue (`tests/unit/test_queue_run_once.py`).
 - **Budgets.** Steps, wall time and tokens; exhaustion jumps to a bounded wrap-up and still returns the best model so far.
 - **Guardrails.** Code policy, deterministic reviewer checks, untrusted-data sanitiser, and a structural action guard that does not depend on the model behaving.
 - **Approvals.** Deploy needs a single-use token bound to (action, run, model); the run pauses as `awaiting_approval`.

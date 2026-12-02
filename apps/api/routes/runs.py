@@ -23,7 +23,7 @@ from harness.agent.runner import AgentRunner
 from harness.agent.sql_store import SqlRunStore, open_run_store
 from harness.agent.store import RunStore
 from harness.obs import render_metrics
-from harness.queue import SQLiteJobQueue, Worker
+from harness.queue import DuplicateJob, SQLiteJobQueue, Worker
 from harness.queue_arq import ArqJobQueue
 from harness.security.approvals import ApprovalStore
 from harness.security.idempotency import IdempotencyStore, body_hash
@@ -167,7 +167,10 @@ def resume_run(run_id: str, body: ResumeBody, admin: str = Depends(rate_limited)
         raise HTTPException(409, "run is not awaiting approval")
     cfg = store.config(run_id)
     payload = {"config": cfg.model_dump(mode="json"), "approval_token": body.approval_token}
-    job_id = job_queue().enqueue(run_id, payload)
+    try:
+        job_id = job_queue().enqueue(run_id, payload)
+    except DuplicateJob as exc:
+        raise HTTPException(409, str(exc)) from None
     audit_log().append(admin, "run_resumed", {"run_id": run_id})
     return {"run_id": run_id, "job_id": job_id}
 
@@ -191,7 +194,11 @@ def requeue_dead(job_id: str, admin: str = Depends(require_admin)) -> dict[str, 
     q = job_queue()
     if not isinstance(q, SQLiteJobQueue):
         raise HTTPException(501, "not supported for the arq queue")
-    if not q.requeue_dead(job_id):
+    try:
+        found = q.requeue_dead(job_id)
+    except DuplicateJob as exc:
+        raise HTTPException(409, str(exc)) from None
+    if not found:
         raise HTTPException(404, "no such dead job")
     audit_log().append(admin, "job_requeued", {"job_id": job_id})
     return {"job_id": job_id, "status": "queued"}
